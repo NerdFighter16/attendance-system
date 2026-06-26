@@ -1,0 +1,20 @@
+sequenceDiagram
+    participant C as Client Device
+    participant G as Network Gateway (Port 80/443)
+    participant S as Python Auth Server
+    participant DB as Google Sheets API
+
+    Note over C, G: Layer 2: Association (Wi-Fi)
+    C->>G: HTTP Port 80 (Connectivity Check)
+    G->>C: 302 Redirect to https://attendance.portal
+    Note over C, G: Layer 4: TLS Handshake (Port 443)
+    C->>S: GET / (Portal Request)
+    S->>C: Serving Secure Frontend
+    C->>S: POST /get_challenge (Roll Number)
+    S->>C: Cryptographic Challenge + Credential ID
+    C->>C: Fingerprint/FaceID Verification
+    Note over C: Generate Hardware Signature
+    C->>S: POST /verify (Signature)
+    S->>DB: Update Sheet (Mark Present)
+    S->>G: Grant Internet Access (Update NAT Cache)
+    G->>C: 200 OK (Access Granted)

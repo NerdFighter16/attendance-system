@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Daily Attendance Check-In</title>
+    <style>
+        body {
+            font-family: 'Inter', system-ui, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+        }
+
+        .card {
+            background: #1e293b;
+            padding: 2.5rem;
+            border-radius: 16px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+            width: 100%;
+            max-width: 400px;
+            text-align: center;
+            position: relative;
+        }
+
+        h2 {
+            margin-bottom: 1.5rem;
+            color: #10b981;
+        }
+
+        input {
+            width: 100%;
+            padding: 12px;
+            margin-bottom: 1rem;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            background: #0f172a;
+            color: white;
+            box-sizing: border-box;
+            font-size: 1rem;
+        }
+
+        button {
+            background: #059669;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 1rem;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.3s;
+            width: 100%;
+            font-weight: bold;
+        }
+
+        button:hover {
+            background: #047857;
+        }
+
+        #status {
+            margin-top: 1.5rem;
+            font-size: 0.95rem;
+            color: #94a3b8;
+            min-height: 1.5em;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="card">
+        <h2>Daily Check-In</h2>
+        <p style="margin-bottom: 2rem; color: #cbd5e1; font-size: 0.9rem;">
+            Please enter your Roll Number to authenticate with WebAuthn biometrics.
+        </p>
+        <input type="text" id="rollNumber" placeholder="e.g., 21BCE0001" required />
+        <button onclick="authenticateDevice()">Mark Present</button>
+        <p id="status"></p>
+    </div>
+
+    <script>
+        function base64ToBuffer(base64) {
+            const binary = window.atob(base64);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+            }
+            return bytes.buffer;
+        }
+
+        function bufferToBase64(buffer) {
+            let binary = '';
+            const bytes = new Uint8Array(buffer);
+            for (let i = 0; i < bytes.byteLength; i++) {
+                binary += String.fromCharCode(bytes[i]);
+            }
+            return window.btoa(binary);
+        }
+
+        async function authenticateDevice() {
+            const rollNumber = document.getElementById('rollNumber').value.trim();
+            const statusEl = document.getElementById('status');
+
+            if (!rollNumber) {
+                statusEl.innerText = "Please enter your Roll Number.";
+                statusEl.style.color = "#ef4444";
+                return;
+            }
+
+            statusEl.innerText = "Querying blockchain credentials...";
+            statusEl.style.color = "#38bdf8";
+
+            try {
+                // Phase 1: Retrieve challenge and Registered Credential ID from server
+                const chalRes = await fetch('/get_challenge', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ roll_number: rollNumber })
+                });
+
+                const chalData = await chalRes.json();
+                if (!chalData.success) {
+                    statusEl.innerText = "Error: " + chalData.message;
+                    statusEl.style.color = "#ef4444";
+                    return;
+                }
+
+                statusEl.innerText = "Prompting biometric assertion...";
+
+                // Build Request Options using the exact Credential ID
+                const publicKeyCredentialRequestOptions = {
+                    challenge: base64ToBuffer(chalData.challenge),
+                    allowCredentials: [{
+                        id: base64ToBuffer(chalData.credential_id),
+                        type: 'public-key',
+                        transports: ['internal']
+                    }],
+                    timeout: 60000,
+                    userVerification: 'required',
+                    rpId: window.location.hostname
+                };
+
+                // Phase 2: User Biometric interaction
+                const assertion = await navigator.credentials.get({
+                    publicKey: publicKeyCredentialRequestOptions
+                });
+
+                // Pack payload
+                const payload = {
+                    roll_number: rollNumber,
+                    credential_id: bufferToBase64(assertion.rawId),
+                    authenticatorData: bufferToBase64(assertion.response.authenticatorData),
+                    clientDataJSON: bufferToBase64(assertion.response.clientDataJSON),
+                    signature: bufferToBase64(assertion.response.signature)
+                };
+
+                statusEl.innerText = "Verifying cryptographic signature...";
+
+                // Phase 3: Server Verification and GSheets Registration
+                const verifyRes = await fetch('/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const verifyData = await verifyRes.json();
+                if (verifyData.success) {
+                    statusEl.innerText = "Attendance logged! Traffic Proxy Granted.";
+                    statusEl.style.color = "#10b981"; // green
+                    document.querySelector('button').disabled = true;
+                    document.querySelector('button').style.background = "#334155";
+                    document.getElementById('rollNumber').disabled = true;
+                } else {
+                    statusEl.innerText = "Verification failed: " + verifyData.message;
+                    statusEl.style.color = "#ef4444";
+                }
+            } catch (err) {
+                console.error(err);
+                if (err.name === 'NotAllowedError') {
+                    statusEl.innerText = "Biometrics canceled or unregistered device.";
+                } else {
+                    statusEl.innerText = "Authentication failed. See console.";
+                }
+                statusEl.style.color = "#ef4444";
+            }
+        }
+    </script>
+</body>
+
+</html>

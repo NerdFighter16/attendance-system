@@ -1,0 +1,19 @@
+graph LR
+    subgraph "External Network"
+        E[Ethernet/Internet]
+    end
+    subgraph "Attendance Server (Gateway)"
+        S[Python Socket Server]
+        W[Wi-Fi Radio / hostapd]
+        N[NAT/Routing Engine]
+    end
+    subgraph "Client Devices"
+        C1[Android Phone]
+        C2[iOS Device]
+    end
+
+    E <--> N
+    N <--> S
+    S <--> W
+    W <--> C1
+    W <--> C2

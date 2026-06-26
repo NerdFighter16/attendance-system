@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Attendance Verification</title>
+    <style>
+        body {
+            font-family: 'Inter', system-ui, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 1rem;
+        }
+
+        .card {
+            background: #1e293b;
+            padding: 2.5rem;
+            border-radius: 16px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+            width: 100%;
+            max-width: 400px;
+            text-align: center;
+        }
+
+        h2 {
+            margin-bottom: 1rem;
+            color: #38bdf8;
+        }
+
+        input {
+            width: 100%;
+            padding: 12px;
+            margin-bottom: 1rem;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            background: #0f172a;
+            color: white;
+            box-sizing: border-box;
+            font-size: 1rem;
+        }
+
+        button {
+            background: #0284c7;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 1rem;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.3s;
+            width: 100%;
+            font-weight: bold;
+        }
+
+        button:hover {
+            background: #0369a1;
+        }
+
+        button.secondary {
+            background: #334155;
+            margin-top: 10px;
+            font-size: 0.75rem;
+            padding: 8px;
+        }
+
+        #status {
+            margin-top: 1.5rem;
+            font-size: 0.95rem;
+            color: #94a3b8;
+            min-height: 1.5em;
+        }
+
+        .help-section {
+            margin-top: 2rem;
+            padding-top: 1.5rem;
+            border-top: 1px solid #334155;
+            text-align: left;
+            font-size: 0.8rem;
+            color: #94a3b8;
+        }
+
+        .help-section h3 {
+            font-size: 0.9rem;
+            color: #38bdf8;
+            margin-bottom: 0.5rem;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="card">
+        <h2 id="header-text">Attendance Portal</h2>
+        <p id="sub-header" style="margin-bottom: 1.5rem; color: #94a3b8; font-size: 0.9rem;">Verify your identity to
+            mark attendance.</p>
+
+        <div id="id-entry-group">
+            <input type="text" id="student_id" placeholder="Student ID" value="{{PREFILLED_ID}}" required />
+        </div>
+        <button id="auth-btn" onclick="authenticate()">Verify Biometrics</button>
+
+        <div id="status"></div>
+
+        <div class="help-section">
+            <h3>Stuck? Biometrics not appearing?</h3>
+            <p>Android's login window often blocks biometrics. To fix this:</p>
+            <ol style="padding-left: 1.2rem; margin-top: 5px; list-style-type: decimal;">
+                <li>Tap the <b>three dots (⋮)</b> at top right.</li>
+                <li>Select <b>"Open in Chrome"</b> or <b>"Use network as is"</b>.</li>
+                <li>Go to <b>https://attendance.portal</b> in Chrome.</li>
+            </ol>
+            <button onclick="copyURL()" class="secondary">Copy URL to Clipboard</button>
+        </div>
+    </div>
+
+    <script>
+        function copyURL() {
+            const el = document.createElement('textarea');
+            el.value = 'https://attendance.portal';
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand('copy');
+            document.body.removeChild(el);
+            alert("URL Copied! Paste it into Chrome.");
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            const studentIdInput = document.getElementById('student_id');
+            // If the template engine already filled the ID, simplify the UI
+            if (studentIdInput.value && !studentIdInput.value.includes("{")) {
+                document.getElementById('header-text').innerText = "Welcome back!";
+                document.getElementById('sub-header').innerText = "Marking attendance for " + studentIdInput.value;
+                document.getElementById('id-entry-group').style.display = 'none';
+                document.getElementById('auth-btn').innerText = "Confirm Attendance";
+            }
+        });
+
+        function bufferToBase64(buffer) {
+            let binary = '';
+            const bytes = new Uint8Array(buffer);
+            const len = bytes.byteLength;
+            for (let i = 0; i < len; i++) {
+                binary += String.fromCharCode(bytes[i]);
+            }
+            return window.btoa(binary);
+        }
+
+        async function authenticate() {
+            const studentId = document.getElementById('student_id').value.trim();
+            const statusEl = document.getElementById('status');
+
+            if (!studentId || studentId.includes("{")) {
+                statusEl.innerText = "Please enter your Student ID.";
+                statusEl.style.color = "#ef4444";
+                return;
+            }
+
+            statusEl.innerText = "Prompting for platform biometrics...";
+            statusEl.style.color = "#38bdf8";
+
+            // Safety timeout to detect silent hangs in captive portal windows
+            const timeoutPromise = new Promise((_, reject) =>
+                setTimeout(() => reject(new Error("Biometric prompt timed out or was hidden.")), 15000)
+            );
+
+            try {
+                const challenge = new Uint8Array(32);
+                window.crypto.getRandomValues(challenge);
+
+                // Use minimalist request options for maximum compatibility
+                const publicKeyCredentialRequestOptions = {
+                    challenge: challenge,
+                    allowCredentials: [],
+                    userVerification: "required",
+                    rpId: "attendance.portal",
+                    timeout: 60000
+                };
+
+                const assertion = await Promise.race([
+                    navigator.credentials.get({ publicKey: publicKeyCredentialRequestOptions }),
+                    timeoutPromise
+                ]);
+
+                if (!assertion) throw new Error("Verification returned null.");
+
+                const payload = {
+                    student_id: studentId,
+                    rawId: bufferToBase64(assertion.rawId),
+                    clientDataJSON: bufferToBase64(assertion.response.clientDataJSON),
+                    authenticatorData: bufferToBase64(assertion.response.authenticatorData),
+                    signature: bufferToBase64(assertion.response.signature)
+                };
+
+                statusEl.innerText = "Marking attendance...";
+                const res = await fetch('/auth', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const result = await res.json();
+                if (result.status === "success") {
+                    statusEl.innerText = "Attendance Marked! Welcome, " + studentId;
+                    statusEl.style.color = "#10b981";
+                    document.getElementById('auth-btn').disabled = true;
+                    document.getElementById('auth-btn').style.background = "#334155";
+                } else {
+                    statusEl.innerText = "Status: " + result.status;
+                    statusEl.style.color = "#ef4444";
+                }
+            } catch (err) {
+                console.error("Auth Error:", err);
+                statusEl.innerText = `Auth Error (${err.name}): ${err.message}`;
+                statusEl.style.color = "#ef4444";
+            }
+        }
+    </script>
+</body>
+
+</html>

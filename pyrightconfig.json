@@ -1,0 +1,5 @@
+{
+  "venvPath": "/home/aryan/attendance-system",
+  "venv": ".venv",
+  "extraPaths": ["/home/aryan/attendance-system", "."]
+}

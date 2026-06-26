@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Day 1: Device Registration</title>
+    <style>
+        body {
+            font-family: 'Inter', system-ui, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 1rem;
+        }
+
+        .card {
+            background: #1e293b;
+            padding: 2.5rem;
+            border-radius: 16px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+            width: 100%;
+            max-width: 400px;
+            text-align: center;
+        }
+
+        h2 {
+            margin-bottom: 1rem;
+            color: #38bdf8;
+        }
+
+        input {
+            width: 100%;
+            padding: 12px;
+            margin-bottom: 1rem;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            background: #0f172a;
+            color: white;
+            box-sizing: border-box;
+            font-size: 1rem;
+        }
+
+        button {
+            background: #0284c7;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 1rem;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.3s;
+            width: 100%;
+            font-weight: bold;
+        }
+
+        button:hover {
+            background: #0369a1;
+        }
+
+        button.secondary {
+            background: #334155;
+            margin-top: 10px;
+            font-size: 0.75rem;
+            padding: 8px;
+        }
+
+        #status {
+            margin-top: 1.5rem;
+            font-size: 0.95rem;
+            color: #94a3b8;
+            min-height: 1.5em;
+        }
+
+        .help-section {
+            margin-top: 2rem;
+            padding-top: 1.5rem;
+            border-top: 1px solid #334155;
+            text-align: left;
+            font-size: 0.8rem;
+            color: #94a3b8;
+        }
+
+        .help-section h3 {
+            font-size: 0.9rem;
+            color: #38bdf8;
+            margin-bottom: 0.5rem;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="card">
+        <h2>Smart Attendance Registration</h2>
+        <p style="margin-bottom: 1.5rem; color: #cbd5e1; font-size: 0.9rem;">
+            Please enter your Roll Number to link this device securely via Hardware Biometrics.
+        </p>
+        <input type="text" id="rollNumber" placeholder="e.g. 21BCS001" required />
+        <button onclick="registerDevice()">Register Biometrics</button>
+        <div id="status"></div>
+
+        <div class="help-section">
+            <h3>Stuck? Biometrics not appearing?</h3>
+            <p>Android's login window often blocks biometrics. To fix this:</p>
+            <ol style="padding-left: 1.2rem; margin-top: 5px; list-style-type: decimal;">
+                <li>Tap the <b>three dots (⋮)</b> at top right.</li>
+                <li>Select <b>"Open in Chrome"</b> or <b>"Use network as is"</b>.</li>
+                <li>Go to <b>https://attendance.portal</b> in Chrome.</li>
+            </ol>
+            <button onclick="copyURL()" class="secondary">Copy URL to Clipboard</button>
+        </div>
+
+        <div style="margin-top: 2rem; font-size: 0.8rem;">
+            <p>First time? <a href="https://attendance.portal/ca.crt"
+                    style="color: #38bdf8; text-decoration: none;">Install Security Certificate</a></p>
+        </div>
+    </div>
+
+    <script>
+        function copyURL() {
+            const el = document.createElement('textarea');
+            el.value = 'https://attendance.portal';
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand('copy');
+            document.body.removeChild(el);
+            alert("URL Copied! Paste it into Chrome.");
+        }
+
+        // ArrayBuffer to Base64 formatting for secure transmission over HTTPS
+        function bufferToBase64(buffer) {
+            let binary = '';
+            const bytes = new Uint8Array(buffer);
+            const len = bytes.byteLength;
+            for (let i = 0; i < len; i++) {
+                binary += String.fromCharCode(bytes[i]);
+            }
+            return window.btoa(binary);
+        }
+
+        async function registerDevice() {
+            const rollNumber = document.getElementById('rollNumber').value.trim();
+            const statusEl = document.getElementById('status');
+
+            if (!rollNumber) {
+                statusEl.innerText = "Please enter your Roll Number.";
+                statusEl.style.color = "#ef4444";
+                return;
+            }
+
+            // Diagnostic Check 1: Secure Context
+            if (!window.isSecureContext) {
+                statusEl.innerText = "Error: NOT A SECURE CONTEXT. Please install the CA certificate and use HTTPS.";
+                statusEl.style.color = "#ef4444";
+                return;
+            }
+
+            // Diagnostic Check 2: Platform Authenticator
+            if (window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+                const available = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+                if (!available) {
+                    statusEl.innerText = "Error: Platform authenticator (fingerprint/face) not available on this device.";
+                    statusEl.style.color = "#ef4444";
+                    return;
+                }
+            }
+
+            statusEl.innerText = "Prompting for platform biometrics...";
+            statusEl.style.color = "#38bdf8";
+
+            // Safety timeout to detect silent hangs
+            const timeoutPromise = new Promise((_, reject) =>
+                setTimeout(() => reject(new Error("Biometric prompt timed out or was hidden.")), 15000)
+            );
+
+            try {
+                const challenge = new Uint8Array(32);
+                window.crypto.getRandomValues(challenge);
+
+                // Use a consistent 16-byte ID for better compatibility
+                const userId = new Uint8Array(16);
+                for (let i = 0; i < rollNumber.length && i < 16; i++) userId[i] = rollNumber.charCodeAt(i);
+
+                const publicKeyCredentialCreationOptions = {
+                    challenge: challenge,
+                    rp: {
+                        name: "University Smart Attendance",
+                        id: "attendance.portal"
+                    },
+                    user: {
+                        id: userId,
+                        name: rollNumber,
+                        displayName: rollNumber
+                    },
+                    pubKeyCredParams: [
+                        { alg: -7, type: "public-key" },
+                        { alg: -257, type: "public-key" }
+                    ],
+                    authenticatorSelection: {
+                        userVerification: "required",
+                        residentKey: "preferred"
+                    },
+                    timeout: 60000,
+                    attestation: "none"
+                };
+
+                console.log("Calling navigator.credentials.create...");
+                const credential = await Promise.race([
+                    navigator.credentials.create({ publicKey: publicKeyCredentialCreationOptions }),
+                    timeoutPromise
+                ]);
+
+                if (!credential) {
+                    throw new Error("Credential creation returned null.");
+                }
+
+                const payload = {
+                    roll_number: rollNumber,
+                    rawId: bufferToBase64(credential.rawId),
+                    clientDataJSON: bufferToBase64(credential.response.clientDataJSON),
+                    attestationObject: bufferToBase64(credential.response.attestationObject)
+                };
+
+                statusEl.innerText = "Verifying and linking with database...";
+
+                const res = await fetch('/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const result = await res.json();
+
+                if (result.success) {
+                    statusEl.innerText = "Registration complete! Device linked successfully.";
+                    statusEl.style.color = "#10b981";
+                    document.querySelector('button').disabled = true;
+                    document.querySelector('button').style.background = "#334155";
+                    document.getElementById('rollNumber').disabled = true;
+                } else {
+                    statusEl.innerText = "Error: " + result.message;
+                    statusEl.style.color = "#ef4444";
+                }
+            } catch (err) {
+                console.error("WebAuthn Error:", err);
+                statusEl.innerText = `Error (${err.name}): ${err.message}`;
+                statusEl.style.color = "#ef4444";
+
+                if (err.name === 'SecurityError') {
+                    statusEl.innerHTML += "<br><small>Security Error: Check domain/RP ID and HTTPS trust.</small>";
+                } else if (err.name === 'NotAllowedError') {
+                    statusEl.innerHTML += "<br><small>Not Allowed: Operation canceled or timed out.</small>";
+                }
+            }
+        }
+    </script>
+</body>
+
+</html>
